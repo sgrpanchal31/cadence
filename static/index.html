@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speech Coach</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+<!-- Chart.js draws the filler trend line on the dashboard. Pinned version so it never changes under us. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+<div class="app">
+  <!-- Left sidebar. Each link changes the part after "#", and app.js shows the matching <section>. -->
+  <nav class="sidebar">
+    <div class="brand"><span class="logo">◐</span> Speech Coach</div>
+    <a href="#/practice" data-nav="practice">
+      <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1a7 7 0 0 0 6-6.9z"/></svg>Practice</a>
+    <a href="#/progress" data-nav="progress">
+      <svg viewBox="0 0 24 24"><path d="M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z"/></svg>Progress</a>
+    <a href="#/history" data-nav="history">
+      <svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2.1 5l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8z"/></svg>History</a>
+    <a href="#/settings" data-nav="settings">
+      <svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.4-2.7a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>Settings</a>
+  </nav>
+
+  <main>
+    <!-- PROGRESS -->
+    <section data-view="progress">
+      <header class="page-head"><h1>Progress</h1><p class="muted">Your speaking practice at a glance.</p></header>
+      <div class="kpis" id="kpis"></div>
+      <div class="card">
+        <div class="card-head"><h2>Practice activity</h2><span class="muted small" id="heatTotal"></span></div>
+        <div class="heat-scroll" id="heatScroll"><div id="heatmap"></div></div>
+        <div class="heat-legend">Less <i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> More</div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>Top filler words</h2><span class="muted small">vs. previous 7 days</span></div>
+          <div id="topFillers"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Filler trend</h2><span class="muted small">fillers per 100 words</span></div>
+          <div class="chart-box"><canvas id="trendChart"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PRACTICE -->
+    <section data-view="practice">
+      <header class="page-head"><h1>Practice</h1><p class="muted">Answer in about 2 minutes. Lead with your point.</p></header>
+      <div class="card recorder">
+        <div class="eyebrow">Prompt · use this one or type your own</div>
+        <textarea class="prompt" id="prompt" rows="2" placeholder="Type the question you want to answer…"></textarea>
+        <!-- The "listener": a circle that pulses with your voice so it feels like someone is hearing you. -->
+        <div class="listener" id="listener" hidden>
+          <div class="orb" id="orb"></div>
+          <div class="listener-label" id="listenerLabel"></div>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="recBtn"><span class="dot"></span> Start</button>
+          <button class="btn" id="skipThink" hidden>Start now</button>
+          <label class="warmup"><input type="checkbox" id="warmup"> Warm-up (not saved, no score)</label>
+          <button class="btn ghost" id="newPrompt">↻ New prompt</button>
+        </div>
+        <!-- Shown after Stop: listen back, then choose. Nothing is sent to the server until you click Analyze. -->
+        <div class="review" id="review" hidden>
+          <div class="eyebrow">Your recording · listen back, then choose</div>
+          <audio controls id="reviewAudio"></audio>
+          <div class="row">
+            <button class="btn primary" id="analyzeBtn">Analyze</button>
+            <button class="btn danger" id="discardBtn">Discard</button>
+          </div>
+        </div>
+        <div class="status" id="status"></div>
+      </div>
+      <div id="practiceResults"></div>
+    </section>
+
+    <!-- HISTORY -->
+    <section data-view="history">
+      <header class="page-head"><h1>History</h1><p class="muted">Click a session to see its full feedback.</p></header>
+      <div id="historyDetail"></div>
+      <div class="card flush table-wrap">
+        <table>
+          <thead><tr><th>When</th><th>Prompt</th><th>Words/min</th><th>Fillers</th><th>Structure</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section data-view="settings">
+      <header class="page-head"><h1>Settings</h1><p class="muted">Change what you practise and how Claude coaches you.</p></header>
+      <div class="tabs">
+        <button class="tab active" data-tab="questions">Question bank</button>
+        <button class="tab" data-tab="coach">Coach prompt</button>
+      </div>
+
+      <div class="card" data-panel="questions">
+        <div class="card-head"><h2>Question bank</h2><span class="muted small" id="qCount"></span></div>
+        <form class="add-row" id="addQuestion">
+          <input id="newQuestion" placeholder="Add a new practice question…" autocomplete="off">
+          <button class="btn">Add</button>
+        </form>
+        <ul class="q-list" id="qList"></ul>
+        <div class="row end"><span class="save-msg" id="qMsg"></span><button class="btn primary" id="saveQuestions">Save changes</button></div>
+      </div>
+
+      <div class="card" data-panel="coach" hidden>
+        <div class="card-head"><h2>Coach prompt</h2></div>
+        <p class="muted small">These are the instructions sent to Claude after every recording. Keep the placeholders
+          <code>{prompt}</code> <code>{transcript}</code> <code>{wpm}</code> <code>{fillers}</code> <code>{long_pauses}</code>
+          (they get filled in with your answer). Write literal curly braces as <code>{{</code> and <code>}}</code>.</p>
+        <textarea id="coachText" spellcheck="false"></textarea>
+        <div class="row end"><span class="save-msg" id="cMsg"></span><button class="btn primary" id="saveCoach">Save prompt</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
