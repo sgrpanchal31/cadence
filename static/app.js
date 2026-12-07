@@ -6,7 +6,7 @@ const MAX_SECONDS = 120;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // ---------------------------------------------------------------- page switching
-const VIEWS = { practice: showPractice, progress: showDashboard, history: showHistory, settings: showSettings };
+const VIEWS = { practice: showPractice, calls: showCalls, progress: showDashboard, history: showHistory, settings: showSettings };
 
 async function route() {
   const [view, arg] = location.hash.replace(/^#\/?/, "").split("/");
@@ -355,6 +355,143 @@ function transcriptHtml(s) {
     const t = esc(text);
     return filler ? t.replace(/^(\s*)(.+)$/, "$1<mark>$2</mark>") : t; // keep the leading space outside the highlight
   }).join("");
+}
+
+// ---------------------------------------------------------------- calls
+// A call is recorded as two separate tracks: "me" (your microphone) and "them" (the Mac's sound
+// output, i.e. everyone else on Zoom/Meet). Separate tracks tell us who said what without guessing.
+let callRecorders = [];
+let callStartedAt; // when recording began (ms since 1970); names the call's folder by its start, not its end
+
+let callPoll; // timer that re-checks the list while a call is still processing
+
+// The calls table, plus one call's details when the URL is #/calls/<id>.
+async function showCalls(id) {
+  clearTimeout(callPoll);
+  const calls = await getJSON("/api/calls");
+  const picked = id && calls.find((c) => c.id === id);
+  $("callDetail").innerHTML = picked ? callHtml(picked) : "";
+  $("callList").innerHTML = calls.map((c) => {
+    const len = c.turns?.length ? Math.round(c.turns.at(-1).end / 60) + " min" : "–";
+    const share = c.conversation ? Math.round(c.conversation.talk_share * 100) + "%" : "–";
+    return `<tr onclick="location.hash='#/calls/${c.id}'"><td>${c.id.replace("_", " ").slice(0, 16)}</td>
+      <td>${len}</td><td>${share}</td><td>${c.metrics?.filler_total ?? "–"}</td><td>${esc(c.status)}</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted">No calls yet.</td></tr>`;
+  // Still transcribing? Look again in 5 seconds, as long as you're still on the Calls page.
+  if (calls.some((c) => c.status === "processing"))
+    callPoll = setTimeout(() => location.hash.startsWith("#/calls") && showCalls(id), 5000);
+}
+
+// One call: numbers, coaching, then the You/Them transcript.
+function callHtml(c) {
+  if (c.status === "processing") return `<div class="card muted">Transcribing and coaching this call… (a few minutes for long calls)</div>`;
+  if (c.status === "error") return `<div class="card">Processing failed: ${esc(c.error)}</div>`;
+  const m = c.metrics, v = c.conversation, f = c.feedback || {};
+  const stat = (value, label) => `<div class="card kpi"><div class="value">${value}</div><div class="hint">${label}</div></div>`;
+  // "00:12:04" -> a link that jumps both audio players to that moment.
+  const at = (time) => `<a href="#" onclick="playAt('${time}');return false">${esc(time)}</a>`;
+  return `<div class="results">
+    <div class="section-title">Your numbers</div>
+    <div class="kpis">
+      ${stat(Math.round(v.talk_share * 100) + "%", "of the talking was you")}
+      ${stat(v.longest_monologue_sec + "s", "longest stretch talking")}
+      ${stat(v.avg_answer_sec + "s", "average answer")}
+      ${stat(m.wpm, "words / min (aim 130–160)")}
+      ${stat(m.filler_total, "fillers")}
+      ${stat(v.interruptions_by_you, "times you interrupted")}
+    </div>
+    <audio controls id="callAudio" src="/call-audio/${c.id}/call.webm"></audio>
+
+    <div class="section-title">Coach feedback</div>
+    <div class="card">
+      <p class="verdict">${esc(f.summary || "")}</p>
+      ${f.best_moments?.length ? `<div class="fb-label">What worked</div><ul>${f.best_moments.map((x) =>
+        `<li>${at(x.time)} “${esc(x.quote)}”: ${esc(x.why)}</li>`).join("")}</ul>` : ""}
+      ${f.fumbles?.length ? `<div class="fb-label">Moments to redo</div>${f.fumbles.map((x) =>
+        `<div class="turn">${at(x.time)} <b>${esc(x.question)}</b><br>You said: ${esc(x.said)}<br>Better:<div class="rewrite">${esc(x.better)}</div><span class="muted">${esc(x.why)}</span></div>`).join("")}` : ""}
+      ${f.fix ? `<div class="fb-label">Fix this next call</div><p>${esc(f.fix)}</p>` : ""}
+      ${f.raw ? `<pre>${esc(f.raw)}</pre>` : ""}
+    </div>
+
+    <div class="section-title">Transcript <button class="btn ghost" id="copyBtn" onclick="copyTranscript()">Copy transcript</button></div>
+    <div class="card transcript" id="callTranscript">${c.turns.map((t) =>
+      `<p class="turn ${t.speaker === "You" ? "you" : "them"}">${at(clock(t.start))} <b>${t.speaker}:</b> ${esc(t.text)}</p>`).join("")}</div>
+  </div>`;
+}
+
+const clock = (sec) => new Date(Math.floor(sec) * 1000).toISOString().slice(11, 19); // 65 -> "00:01:05"
+
+// Jump the combined recording (both sides mixed) to a timestamp and play from there.
+function playAt(time) {
+  const [h, mi, s] = time.split(":").map(Number);
+  $("callAudio").currentTime = h * 3600 + mi * 60 + s;
+  $("callAudio").play();
+}
+
+// Copies the plain-text transcript ("[00:12:04] You: ...") to paste into Claude or compare with Granola.
+async function copyTranscript() {
+  const id = location.hash.split("/")[2];
+  try {
+    await navigator.clipboard.writeText((await getJSON(`/api/calls/${id}`)).transcript);
+    $("copyBtn").textContent = "Copied ✓";
+  } catch {
+    $("copyBtn").textContent = "Couldn't copy: select the transcript below and press ⌘C";
+  }
+}
+
+$("callBtn").onclick = () => (callRecorders.length ? stopCall() : startCall());
+
+async function startCall() {
+  try {
+    const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // getDisplayMedia is the browser's screen-share API. Inside the desktop app it returns the
+    // screen plus the Mac's sound without asking (see desktop/main.js). We only want the sound.
+    // macOS asks for this permission only once; if it was ever denied, say exactly where to fix it.
+    const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }).catch(() => {
+      throw new Error("macOS is blocking system audio. Open System Settings → Privacy & Security → "
+        + "Screen & System Audio Recording, switch on Speech Coach (shows as \"Electron\" while in development), then restart the app.");
+    });
+    screen.getVideoTracks().forEach((t) => t.stop());
+    if (!screen.getAudioTracks().length) throw new Error("No system audio track. Is Screen & System Audio Recording allowed for Speech Coach?");
+    callRecorders = [record(mic, "me"), record(new MediaStream(screen.getAudioTracks()), "them")];
+    callStartedAt = Date.now();
+  } catch (e) {
+    $("callStatus").textContent = `Couldn't start recording: ${e.message}`;
+    return;
+  }
+  window.desktop?.setRecording(true); // shows the notch pill (only exists inside the desktop app)
+  $("callBtn").innerHTML = '<span class="dot"></span> Stop call';
+  $("callBtn").classList.add("recording");
+  $("callStatus").textContent = "Recording…";
+}
+
+// One MediaRecorder per track. Each resolves with {name, blob} when stopped.
+function record(stream, name) {
+  const rec = new MediaRecorder(stream), parts = [];
+  rec.ondataavailable = (e) => parts.push(e.data);
+  rec.done = new Promise((resolve) => (rec.onstop = () => {
+    stream.getTracks().forEach((t) => t.stop()); // release the mic / screen capture
+    resolve({ name, blob: new Blob(parts, { type: rec.mimeType }) });
+  }));
+  rec.start(1000); // hand over data every second, so a crash loses at most a second
+  return rec;
+}
+
+async function stopCall() {
+  callRecorders.forEach((r) => r.stop());
+  const tracks = await Promise.all(callRecorders.map((r) => r.done));
+  callRecorders = [];
+  window.desktop?.setRecording(false);
+  $("callBtn").innerHTML = '<span class="dot"></span> Record call';
+  $("callBtn").classList.remove("recording");
+  $("callStatus").textContent = "Saving…";
+  const form = new FormData();
+  tracks.forEach(({ name, blob }) => form.append(name, blob, `${name}.webm`));
+  form.append("started_at", callStartedAt);
+  const res = await fetch("/api/calls", { method: "POST", body: form });
+  const data = await res.json();
+  $("callStatus").textContent = res.ok ? "" : data.error;
+  if (res.ok) location.hash = `#/calls/${data.id}`; // opens the call; it shows "Transcribing…" until done
 }
 
 // ---------------------------------------------------------------- history

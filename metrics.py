@@ -39,6 +39,77 @@ def seconds_of_sound(samples, rate=16000):
     return (loudness > SOUND_LEVEL).sum() * FRAME_SAMPLES / rate
 
 
+# Finding the stretches of a call track that have sound, so Whisper never sees long silence
+# (on silence it invents text like "Thank you." and loses track of the real speech after it).
+JOIN_GAP_SECONDS = 1.5   # quieter gaps shorter than this are pauses inside speech: keep them in one stretch
+PAD_SECONDS = 0.3        # widen each stretch a little so the first and last words aren't clipped
+MIN_REGION_SECONDS = 0.5  # shorter bursts (a click, a cough) aren't speech
+
+
+def sound_regions(samples, rate=16000):
+    """[(start, end), ...] in seconds: the parts of the recording louder than SOUND_LEVEL."""
+    usable = len(samples) // FRAME_SAMPLES * FRAME_SAMPLES
+    loud = np.sqrt((np.asarray(samples[:usable]).reshape(-1, FRAME_SAMPLES) ** 2).mean(axis=1)) > SOUND_LEVEL
+    frame_sec = FRAME_SAMPLES / rate
+    regions = []
+    for i in np.flatnonzero(loud):  # positions of the loud 30 ms slices
+        start, end = i * frame_sec, (i + 1) * frame_sec
+        if regions and start - regions[-1][1] <= JOIN_GAP_SECONDS:
+            regions[-1][1] = end  # close to the previous stretch: extend it
+        else:
+            regions.append([start, end])
+    total = usable / rate
+    return [(max(0, s - PAD_SECONDS), min(total, e + PAD_SECONDS))
+            for s, e in regions if e - s >= MIN_REGION_SECONDS]
+
+
+def subtract_regions(regions, remove):
+    """`regions` with every part that overlaps `remove` cut out.
+
+    Used as the echo filter: without headphones your mic also hears the other people through
+    the speakers, so we ignore your mic while their track has sound. Cost: if you really talk
+    over someone, those words are dropped too.
+    """
+    out = []
+    for start, end in regions:
+        pieces = [(start, end)]
+        for r_start, r_end in remove:
+            # Cut [r_start, r_end] out of every piece, keeping what's left on either side.
+            pieces = [p for s, e in pieces for p in ((s, min(e, r_start)), (max(s, r_end), e)) if p[1] > p[0]]
+        out += [p for p in pieces if p[1] - p[0] >= MIN_REGION_SECONDS]
+    return out
+
+
+MAX_REPEATS = 3   # "true, true, true" is real speech; a 4th copy in a row is Whisper stuck in a loop
+MAX_PHRASE_WORDS = 4  # loops can be phrases too: "as possible as possible...", "65 percent power plus..."
+
+
+def drop_repeats(words):
+    """`words` with Whisper's repetition loops cut down to one copy.
+
+    If the same word or short phrase (up to MAX_PHRASE_WORDS long) appears more than
+    MAX_REPEATS times in a row, keep only the first copy. Compare with clean() so
+    " exit" and " Exit," count as the same word.
+    """
+    keys = [clean(w["word"]) for w in words]
+    out, i = [], 0
+    while i < len(words):
+        # Try short phrases first (1 word, then 2, ...): "exit exit" is caught as one word, not "exit exit" pairs.
+        for n in range(1, MAX_PHRASE_WORDS + 1):
+            phrase = keys[i:i + n]
+            copies = 1
+            while keys[i + copies * n:i + (copies + 1) * n] == phrase:
+                copies += 1
+            if copies > MAX_REPEATS:
+                out += words[i:i + n]  # keep the first copy only
+                i += copies * n
+                break
+        else:  # no loop starts here (the for-loop never hit `break`): keep this word
+            out.append(words[i])
+            i += 1
+    return out
+
+
 def clean(word):
     """' Umm,' -> 'umm' (lowercase, no spaces or punctuation)."""
     return re.sub(r"[^a-z']", "", word.lower())

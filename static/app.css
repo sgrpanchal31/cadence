@@ -167,3 +167,10 @@ td.num { font-variant-numeric: tabular-nums; }
 .q-list input:hover { border-color: var(--border); }
 .save-msg { font-size: 14px; }
 .save-msg.ok { color: var(--good); } .save-msg.err { color: var(--rec); }
+
+/* Calls page: one line per speaker turn. "You" gets the accent colour so your lines stand out. */
+.turn { margin: 0 0 8px; }
+.turn.you b { color: var(--accent); }
+.turn.them b { color: var(--muted); }
+/* Timestamp links: the accent colour, readable in light and dark mode. */
+.results a { color: var(--accent); text-decoration: none; font-variant-numeric: tabular-nums; }

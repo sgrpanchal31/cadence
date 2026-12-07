@@ -1,0 +1,33 @@
+{
+  "name": "speech-coach",
+  "productName": "Speech Coach",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --mac dir -c.extraMetadata.projectDir=\"$(cd .. && pwd)\""
+  },
+  "build": {
+    "appId": "local.speech-coach",
+    "files": [
+      "main.js",
+      "preload.js",
+      "notch.html"
+    ],
+    "mac": {
+      "icon": "../icon.png",
+      "identity": "-",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Speech Coach records your voice in calls and practice to coach you.",
+        "NSScreenCaptureUsageDescription": "Speech Coach captures your Mac's sound so it can hear the other people on your calls.",
+        "NSAudioCaptureUsageDescription": "Speech Coach records the other people on your calls so it can coach you on the conversation."
+      },
+      "hardenedRuntime": false
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}

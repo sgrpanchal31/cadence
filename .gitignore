@@ -9,3 +9,5 @@ wheels/
 # Virtual environments
 .venv
 sessions/
+calls/
+node_modules/

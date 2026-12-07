@@ -4,7 +4,8 @@ Run with:  uv run pytest
 """
 import numpy as np
 
-from metrics import clean, compute, count_fillers, heard_speech, mark_fillers, seconds_of_sound
+from metrics import (clean, compute, count_fillers, drop_repeats, heard_speech, mark_fillers, seconds_of_sound,
+                     sound_regions, subtract_regions)
 
 
 def words_from(text, gap=0.1, length=0.3):
@@ -106,3 +107,61 @@ def test_mark_fillers_leaves_clean_speech_alone():
 
 def test_mark_fillers_empty():
     assert mark_fillers([]) == []
+
+
+def tone(seconds, loud=True, rate=16000):
+    """Fake audio: a loud tone, or silence, lasting `seconds`."""
+    n = int(seconds * rate)
+    return 0.3 * np.sin(np.arange(n) / 5) if loud else np.zeros(n)
+
+
+def test_sound_regions_finds_speech_between_silences():
+    # 5s silence, 3s sound, 5s silence, 2s sound -> two stretches at about 5-8s and 13-15s.
+    audio = np.concatenate([tone(5, False), tone(3), tone(5, False), tone(2)])
+    (s1, e1), (s2, e2) = sound_regions(audio)
+    assert abs(s1 - 4.7) < 0.1 and abs(e1 - 8.3) < 0.1  # padded by 0.3s on each side
+    assert abs(s2 - 12.7) < 0.1 and abs(e2 - 15.0) < 0.1  # end can't go past the recording
+
+
+def test_sound_regions_joins_short_pauses():
+    # A 1s pause inside speech is a breath, not the end of a stretch.
+    audio = np.concatenate([tone(2), tone(1, False), tone(2)])
+    assert len(sound_regions(audio)) == 1
+
+
+def test_sound_regions_empty_for_silence():
+    assert sound_regions(tone(10, False)) == []
+
+
+def test_subtract_regions_cuts_out_overlap():
+    # Your mic heard 0-10s; they spoke 3-5s (speaker bleed) -> keep 0-3 and 5-10.
+    assert subtract_regions([(0, 10)], [(3, 5)]) == [(0, 3), (5, 10)]
+
+
+def test_subtract_regions_drops_tiny_leftovers():
+    # Only 0.2s left after cutting -> too short to be speech, dropped.
+    assert subtract_regions([(0, 4)], [(0.2, 4)]) == []
+
+
+def text_of(words):
+    return " ".join(w["word"].strip() for w in words)
+
+
+def test_drop_repeats_cuts_a_one_word_loop():
+    # Real case: Whisper wrote "exit" ~200 times at 01:17 of an interview.
+    assert text_of(drop_repeats(words_from("open drop 17 " + "exit " * 200))) == "open drop 17 exit"
+
+
+def test_drop_repeats_cuts_a_phrase_loop():
+    words = words_from("charge is being recognized " + "as possible " * 50 + "okay")
+    assert text_of(drop_repeats(words)) == "charge is being recognized as possible okay"
+
+
+def test_drop_repeats_keeps_normal_repetition():
+    # People really do say things 2-3 times; that must survive (and gets coached on).
+    text = "No, no, no. True, true, true. Got it, got it, got it."
+    assert text_of(drop_repeats(words_from(text))) == text
+
+
+def test_drop_repeats_ignores_case_and_punctuation():
+    assert text_of(drop_repeats(words_from("Exit, exit exit. EXIT exit"))) == "Exit,"
