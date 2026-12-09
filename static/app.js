@@ -396,7 +396,7 @@ function callHtml(c) {
       ${stat(Math.round(v.talk_share * 100) + "%", "of the talking was you")}
       ${stat(v.longest_monologue_sec + "s", "longest stretch talking")}
       ${stat(v.avg_answer_sec + "s", "average answer")}
-      ${stat(m.wpm, "words / min (aim 130–160)")}
+      ${stat(v.wpm ?? m.wpm, "words / min (aim 130–160)")}
       ${stat(m.filler_total, "fillers")}
       ${stat(v.interruptions_by_you, "times you interrupted")}
     </div>

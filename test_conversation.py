@@ -44,6 +44,12 @@ def test_answers_and_delay():
     assert numbers["longest_monologue_sec"] == 10
 
 
+def test_wpm_uses_your_talking_time():
+    """150 words in your 60s turn is 150 wpm, even though they also talked for 60s."""
+    turns = [turn("Them", 0, 60), turn("You", 60, 120, " ".join(["word"] * 150))]
+    assert compute(turns)["wpm"] == 150
+
+
 def test_merge_builds_turns():
     """Words become turns: speaker changes and long silences start a new line."""
     me = [word(" Hello", 0, 0.5), word(" there.", 0.6, 1.0), word(" Anyway,", 5.0, 5.5)]

@@ -58,26 +58,38 @@ def compute(turns):
     answers = [length(b) for a, b in after_them if a["text"].endswith("?") or not punctuated]
     # Negative gaps mean you started before they finished; those are interruptions, not delays.
     delays = [b["start"] - a["end"] for a, b in after_them if b["start"] > a["end"]]
-
-    interruptions = {"You": 0, "Them": 0}
-    last = {}  # the most recent turn by each speaker
-    for t in turns:
-        prev = last.get(other(t["speaker"]))
-        # Started before they finished, by a real margin, and kept going after they stopped.
-        # A short "yeah" fully inside their turn is listening, not interrupting.
-        if prev and prev["end"] - t["start"] > OVERLAP_SECONDS and t["end"] > prev["end"]:
-            interruptions[t["speaker"]] += 1
-        last[t["speaker"]] = t
+    interruptions = count_interruptions(turns)
+    # Pace over your own talking time only; first-to-last word would count their talking as yours.
+    my_words = sum(len(t["text"].split()) for t in turns if t["speaker"] == "You")
 
     average = lambda xs: round(sum(xs) / len(xs), 1) if xs else 0
     return {
         "talk_share": round(sum(mine) / total, 2) if total > 0 else 0,
+        "wpm": round(my_words / (sum(mine) / 60)) if sum(mine) > 0 else 0,
         "longest_monologue_sec": round(max(mine, default=0), 1),
         "avg_answer_sec": average(answers),
         "avg_response_delay_sec": average(delays),
         "interruptions_by_you": interruptions["You"],
         "interruptions_of_you": interruptions["Them"],
     }
+
+
+def count_interruptions(turns):
+    """{"You": n, "Them": n}: how often each speaker cut in. Needs only "speaker", "start", "end".
+
+    The server also calls this on raw sound stretches, because the transcript drops your words
+    while they talk (the echo filter), so overlaps never show up in the transcript turns.
+    """
+    interruptions = {"You": 0, "Them": 0}
+    last = {}  # the most recent turn by each speaker
+    for t in sorted(turns, key=lambda t: t["start"]):
+        prev = last.get(other(t["speaker"]))
+        # Started before they finished, by a real margin, and kept going after they stopped.
+        # A short "yeah" fully inside their turn is listening, not interrupting.
+        if prev and prev["end"] - t["start"] > OVERLAP_SECONDS and t["end"] > prev["end"]:
+            interruptions[t["speaker"]] += 1
+        last[t["speaker"]] = t
+    return interruptions
 
 
 def to_text(turns):

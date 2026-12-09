@@ -215,14 +215,22 @@ def process_call(folder):
         # Only the stretches with sound go to Whisper. On your mic, also skip the moments the other
         # side is talking: without headphones that's just their voice coming out of your speakers.
         them_regions = metrics.sound_regions(audio["them"])
-        me_regions = metrics.subtract_regions(metrics.sound_regions(audio["me"]), them_regions)
+        me_sounds = metrics.sound_regions(audio["me"])
+        me_regions = metrics.subtract_regions(me_sounds, them_regions)
         tracks = {"me": transcribe_regions(audio["me"], me_regions),
                   "them": transcribe_regions(audio["them"], them_regions)}
         turns = conversation.merge(tracks["me"], tracks["them"])
         transcript = conversation.to_text(turns)
+        numbers = conversation.compute(turns)  # talk share, pace, monologues
+        # Interruptions come from when each of you made sound, before the echo filter cut your
+        # overlapping words. Remove the 0.3s padding first, or a quick reply looks like an overlap.
+        sounds = [{"speaker": who, "start": s + metrics.PAD_SECONDS, "end": e - metrics.PAD_SECONDS}
+                  for who, regions in (("You", me_sounds), ("Them", them_regions)) for s, e in regions]
+        cut_ins = conversation.count_interruptions(sounds)
+        numbers.update(interruptions_by_you=cut_ins["You"], interruptions_of_you=cut_ins["Them"])
         call.update(turns=turns, transcript=transcript,
-                    metrics=metrics.compute(tracks["me"]),        # your pace and fillers, from your track only
-                    conversation=conversation.compute(turns),     # talk share, monologues, interruptions
+                    metrics=metrics.compute(tracks["me"]),        # your fillers, from your track only
+                    conversation=numbers,
                     marked_words=metrics.mark_fillers(tracks["me"]))
         write_call(folder, call)  # save the transcript now, so it's there even if coaching fails
         # Nothing to coach if you didn't speak (e.g. a test with only a video playing).
